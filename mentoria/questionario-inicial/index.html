@@ -44,6 +44,8 @@ button.enviar[disabled]{opacity:.6;cursor:wait}
 .status{font:.9rem system-ui,sans-serif;color:var(--muted);margin-top:.7rem;min-height:1.4em}
 .priv{color:var(--muted);font-size:.85rem;border-top:1px solid var(--line);margin-top:2.5rem;padding-top:1rem}
 .hp{position:absolute;left:-9999px}
+#reserva textarea{margin:.5rem 0;font-size:.85rem}
+#reserva .porEmail{display:inline-block;margin-left:1rem;font:600 .95rem system-ui,sans-serif;color:var(--accent)}
 #obrigado{display:none;text-align:center;padding:4rem 1rem}
 </style>
 </head>
@@ -66,6 +68,7 @@ button.enviar[disabled]{opacity:.6;cursor:wait}
     <input class="hp" type="text" id="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
     <button class="enviar" type="submit" id="btn">Enviar respostas</button>
     <div class="status" id="status" role="status"></div>
+    <div id="reserva" class="aviso" style="display:none" role="alert"></div>
   </form>
 
   <p class="priv"><strong>Quem trata os dados:</strong> Usina do Tempo Marketing Ltda (CNPJ 59.267.749/0001-42). <strong>Para quê:</strong> adaptar a mentoria a você. <strong>Base legal:</strong> execução do contrato ou procedimentos preliminares a ele, a seu pedido (art. 7º, V, LGPD). As respostas chegam por e-mail aos mentores, por meio de um serviço de envio de formulários, e não são compartilhadas fora da organização do programa. Você pode pedir acesso, correção ou exclusão a qualquer momento.</p>
@@ -88,7 +91,7 @@ var BLOCOS = [
  {t:"Ponto de partida", q:[
   {n:1, t:"Nome completo", p:[{tipo:"texto"}]},
   {n:2, t:"Quais ferramentas de IA você já usou, nem que seja uma vez?", h:"Marque todas.", p:[{tipo:"varias", outro:true, ops:["ChatGPT","Claude","Gemini","Copilot","Meta AI (WhatsApp)","Nenhuma"]}]},
-  {n:3, t:"Quais dessas coisas você já fez?", h:"Marque todas.", p:[{tipo:"varias", ops:[
+  {n:3, t:"Quais dessas coisas você já fez?", h:"Marque todas. Se fez algo que não está na lista, conte no campo livre.", p:[{tipo:"varias", outro:true, rotuloOutro:"Outra coisa (resposta livre)", dicaOutro:"Conte com as suas palavras", ops:[
     "Escrevi um pedido detalhado, com instruções e contexto (não só uma pergunta solta)",
     "Anexei um arquivo (PDF, texto) para a IA analisar",
     "Pedi à IA que revisasse ou comentasse um texto meu",
@@ -148,7 +151,7 @@ var BLOCOS = [
  {t:"A mentoria", q:[
   {n:19, t:"Qual é a tarefa nº 1 que você quer transformar, e quanto tempo ela consome por semana?", h:"Uma só, da escrita ou da clínica. O tempo é a sua melhor estimativa.", p:[{tipo:"longo"}]},
   {n:20, t:"O material dessa tarefa envolve dado de paciente ou de outra pessoa?", p:[{tipo:"uma", ops:["Quase sempre","Às vezes","Não","Não sei dizer"]}]},
-  {n:21, t:"Se a mentoria tivesse 10 horas, como você as dividiria?", p:[{tipo:"uma", ops:["Tudo para a escrita","Mais escrita do que clínica","Meio a meio","Mais clínica do que escrita","Tudo para a clínica"]}]},
+  {n:21, t:"Como você dividiria a mentoria entre a escrita e a clínica?", p:[{tipo:"uma", ops:["Tudo para a escrita","Mais escrita do que clínica","Meio a meio","Mais clínica do que escrita","Tudo para a clínica"]}]},
   {n:22, t:"Complete: \"esta mentoria terá valido a pena se, ao final, eu conseguir…\"", p:[{tipo:"longo"}]},
   {n:23, t:"Algum receio com IA que você gostaria que a gente tratasse?", h:"Opcional.", p:[{tipo:"longo", opc:true}]},
   {n:24, t:"Quanto tempo por semana você consegue praticar entre os encontros, e em que horário prefere os encontros?", p:[
@@ -190,8 +193,11 @@ function montar(){
               el("span", {text:o})]));
           });
           if (def.outro){
-            caixa.appendChild(el("label", {"class":"op"}, [el("input", {type:"checkbox", name:id, value:"__outro"}), el("span", {text:"Outro"})]));
-            caixa.appendChild(el("input", {type:"text", name:id+"_outro", "class":"outro", placeholder:"Qual?", "aria-label":"Outro, qual"}));
+            var marcaOutro = el("input", {type:"checkbox", name:id, value:"__outro"});
+            var textoOutro = el("input", {type:"text", name:id+"_outro", "class":"outro", placeholder:def.dicaOutro || "Qual?", "aria-label":def.rotuloOutro || "Outro, qual"});
+            textoOutro.addEventListener("input", function(){ if (textoOutro.value.trim()) marcaOutro.checked = true; });
+            caixa.appendChild(el("label", {"class":"op"}, [marcaOutro, el("span", {text:def.rotuloOutro || "Outro"})]));
+            caixa.appendChild(textoOutro);
           }
           if (def.max) caixa.addEventListener("change", function(ev){
             if (ev.target.type === "checkbox" && caixa.querySelectorAll("input[type=checkbox]:checked").length > def.max) ev.target.checked = false;
@@ -268,13 +274,33 @@ function concluir(){
   window.scrollTo(0, 0);
 }
 
-// Reserva: envio clássico (a página do serviço confirma o recebimento).
-function envioClassico(campos){
-  var form = el("form", {method:"POST", action:"https://formsubmit.co/" + DESTINO, style:"display:none"});
-  for (var k in campos) form.appendChild(el("input", {type:"hidden", name:k, value:campos[k]}));
-  document.body.appendChild(form);
-  try { localStorage.removeItem(CHAVE); } catch(e){}
-  form.submit();
+// Reserva: se o serviço de envio falhar, as respostas não se perdem. A pessoa copia o
+// texto ou abre o próprio e-mail já endereçado.
+function reserva(campos, motivo){
+  var linhas = [];
+  for (var k in campos) if (k.charAt(0) !== "_") linhas.push(k + "\n" + campos[k] + "\n");
+  var texto = linhas.join("\n");
+  var caixa = document.getElementById("reserva");
+  caixa.innerHTML = "";
+  caixa.appendChild(el("p", {text: (motivo ? motivo + " " : "") + "As suas respostas estão guardadas abaixo. Copie o texto e envie por e-mail para " + DESTINO + ", ou tente enviar de novo em alguns minutos."}));
+  var area = el("textarea", {readonly:"readonly", rows:"8"}); area.value = texto;
+  caixa.appendChild(area);
+  var copiar = el("button", {type:"button", "class":"enviar", text:"Copiar respostas"});
+  copiar.addEventListener("click", function(){
+    area.select();
+    var ok = function(){ copiar.textContent = "Copiado"; };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(ok, function(){ document.execCommand("copy"); ok(); });
+    else { document.execCommand("copy"); ok(); }
+  });
+  caixa.appendChild(copiar);
+  var corpo = encodeURIComponent(texto);
+  if (corpo.length > 1800) corpo = encodeURIComponent("Cole aqui as respostas copiadas do questionário.");
+  caixa.appendChild(el("a", {"class":"porEmail", href:"mailto:" + DESTINO + "?subject=" + encodeURIComponent(ASSUNTO) + "&body=" + corpo, text:"Abrir o meu e-mail"}));
+  caixa.style.display = "block";
+  document.getElementById("btn").disabled = false;
+  document.getElementById("btn").textContent = "Tentar enviar de novo";
+  document.getElementById("status").textContent = "";
+  caixa.scrollIntoView({behavior:"smooth", block:"center"});
 }
 
 function enviar(ev){
@@ -301,9 +327,13 @@ function enviar(ev){
     method:"POST",
     headers:{"Content-Type":"application/json", "Accept":"application/json"},
     body: JSON.stringify(campos)
-  }).then(function(r){ return r.json(); }).then(function(j){
-    if (j && String(j.success) === "true") concluir(); else envioClassico(campos);
-  }).catch(function(){ envioClassico(campos); });
+  }).then(function(r){
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(j){
+    if (j && String(j.success) === "true") concluir();
+    else reserva(campos, "O serviço de envio respondeu: " + ((j && j.message) || "envio não confirmado") + ".");
+  }).catch(function(){ reserva(campos, "O serviço de envio está fora do ar neste momento."); });
 }
 
 montar();
