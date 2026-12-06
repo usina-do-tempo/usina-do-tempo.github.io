@@ -85,6 +85,8 @@ button.enviar[disabled]{opacity:.6;cursor:wait}
 // substituir o e-mail aqui, para ele não ficar visível no código da página.
 var DESTINO = "victorfviana@gmail.com";
 var ASSUNTO = "Mentoria Regente · questionário inicial respondido";
+// Se houver chave do Web3Forms, o envio vai por ele (e o e-mail acima sai do caminho do envio).
+var CHAVE_WEB3FORMS = "";
 
 var QUERO = ["Quero", "Só com cuidado", "Nunca"];
 var BLOCOS = [
@@ -215,7 +217,7 @@ function montar(){
           caixa.appendChild(g);
         }
         card.appendChild(caixa);
-        partes.push({id:id, rotulo:rotulo, def:def, card:card, q:q});
+        partes.push({id:id, rotulo:rotulo, def:def, card:card, q:q, bloco:b.t});
       });
       card.appendChild(el("div", {"class":"erro", text:"Falta responder esta pergunta."}));
       raiz.appendChild(card);
@@ -276,10 +278,7 @@ function concluir(){
 
 // Reserva: se o serviço de envio falhar, as respostas não se perdem. A pessoa copia o
 // texto ou abre o próprio e-mail já endereçado.
-function reserva(campos, motivo){
-  var linhas = [];
-  for (var k in campos) if (k.charAt(0) !== "_") linhas.push(k + "\n" + campos[k] + "\n");
-  var texto = linhas.join("\n");
+function reserva(texto, motivo){
   var caixa = document.getElementById("reserva");
   caixa.innerHTML = "";
   caixa.appendChild(el("p", {text: (motivo ? motivo + " " : "") + "As suas respostas estão guardadas abaixo. Copie o texto e envie por e-mail para " + DESTINO + ", ou tente enviar de novo em alguns minutos."}));
@@ -307,11 +306,15 @@ function enviar(ev){
   ev.preventDefault();
   if (document.getElementById("hp").value) return; // robô
   var status = document.getElementById("status"), btn = document.getElementById("btn");
-  var campos = {}, primeira = null;
+  var campos = {}, primeira = null, txt = ["MENTORIA REGENTE · QUESTIONÁRIO INICIAL", "Preenchido em " + new Date().toLocaleString("pt-BR")], blocoAtual = null, qAtual = null;
   document.querySelectorAll(".q.falta").forEach(function(c){ c.classList.remove("falta"); });
   partes.forEach(function(p){
     var r = ler(p);
     r.campos.forEach(function(c){ campos[c[0]] = c[1] || "(em branco)"; });
+    if (p.bloco !== blocoAtual){ blocoAtual = p.bloco; txt.push("", "", "==== " + p.bloco.toUpperCase() + " ===="); }
+    if (p.q.n !== qAtual){ qAtual = p.q.n; txt.push("", p.q.n + ". " + p.q.t); }
+    if (p.def.tipo === "grade") p.def.itens.forEach(function(item, j){ txt.push("   - " + item + ": " + (r.campos[j][1] || "(em branco)")); });
+    else txt.push("   " + (p.def.r ? p.def.r + ": " : "R: ") + (r.campos[0][1] || "(em branco)"));
     if (!r.ok && !p.def.opc){ p.card.classList.add("falta"); if (!primeira) primeira = p.card; }
   });
   if (primeira){
@@ -319,11 +322,16 @@ function enviar(ev){
     primeira.scrollIntoView({behavior:"smooth", block:"center"});
     return;
   }
-  campos._subject = ASSUNTO;
-  campos._template = "table";
-  campos._captcha = "false";
+  var texto = txt.join("\n"), url;
+  if (CHAVE_WEB3FORMS){
+    url = "https://api.web3forms.com/submit";
+    campos.access_key = CHAVE_WEB3FORMS; campos.subject = ASSUNTO; campos.from_name = "Questionário Regente";
+  } else {
+    url = "https://formsubmit.co/ajax/" + DESTINO;
+    campos._subject = ASSUNTO; campos._template = "table"; campos._captcha = "false";
+  }
   btn.disabled = true; status.textContent = "Enviando…";
-  fetch("https://formsubmit.co/ajax/" + DESTINO, {
+  fetch(url, {
     method:"POST",
     headers:{"Content-Type":"application/json", "Accept":"application/json"},
     body: JSON.stringify(campos)
@@ -332,8 +340,8 @@ function enviar(ev){
     return r.json();
   }).then(function(j){
     if (j && String(j.success) === "true") concluir();
-    else reserva(campos, "O serviço de envio respondeu: " + ((j && j.message) || "envio não confirmado") + ".");
-  }).catch(function(){ reserva(campos, "O serviço de envio está fora do ar neste momento."); });
+    else reserva(texto, "O serviço de envio respondeu: " + ((j && j.message) || "envio não confirmado") + ".");
+  }).catch(function(){ reserva(texto, "O serviço de envio está fora do ar neste momento."); });
 }
 
 montar();
